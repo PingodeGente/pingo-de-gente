@@ -2993,12 +2993,7 @@ foto: produto.fotos && produto.fotos.length > 0 ? produto.fotos[0].url : null,
            Arquivo: js/avisos.js
            ============================================ */
         const NoticeService = {
-            notices: [
-                { id: 1, type: 'promo', icon: '🏷️', title: 'Promoção de Inverno!', text: '20% OFF em todos os moletons e blusas de tricô. Válido até 30/09!', time: 'Há 2 horas', isNew: true, ativo: true },
-                { id: 2, type: 'new-arrival', icon: '✨', title: 'Novidades chegaram!', text: 'Confira a nova coleção Primavera/Verão 2027 com peças exclusivas.', time: 'Há 1 dia', isNew: false, ativo: true },
-                { id: 3, type: 'info', icon: '📍', title: 'Horário especial', text: 'Neste sábado abriremos das 9h às 18h para o evento de lançamento.', time: 'Há 2 dias', isNew: false, ativo: true },
-                { id: 4, type: 'alert', icon: '⚠️', title: 'Últimas unidades!', text: 'Várias peças únicas estão sendo reservadas. Garanta a sua antes que acabe!', time: 'Há 3 dias', isNew: false, ativo: true }
-            ],
+            notices: [],
 
             async loadNotices() {
                 const firestoreNotices = await FirestoreService.loadNotices();
