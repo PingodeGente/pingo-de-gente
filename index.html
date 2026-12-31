@@ -2306,6 +2306,27 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
     <script>
+// Neutraliza caracteres que permitiriam injetar HTML (XSS)
+function limparTexto(v) {
+  return String(v ?? '').replace(/[<>"'`]/g, c => ({ '<': '‹', '>': '›', '"': '”', "'": '’', '`': '’' }[c]));
+}
+function limparUrl(u) {
+  return /^(https:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)[^\s"'<>`]*$/i.test(u || '') ? u : '';
+}
+function limparProduto(p) {
+  return {
+    ...p,
+    nome: limparTexto(p.nome),
+    codigo: limparTexto(p.codigo),
+    categoria: limparTexto(p.categoria),
+    faixa_etaria: limparTexto(p.faixa_etaria),
+    tamanhos: limparTexto(p.tamanhos),
+    emoji: limparTexto(p.emoji),
+    foto_url: limparUrl(p.foto_url),
+    fotos: (p.fotos || []).map(f => ({ ...f, url: limparUrl(f.url), tamanho: limparTexto(f.tamanho) }))
+  };
+}
+
         /* ============================================
            MÓDULO: Configuração Firebase
            Arquivo: js/firebase-config.js
@@ -2479,7 +2500,7 @@ const dados = await resposta.json();
             throw new Error(dados.erro || 'Erro ao carregar produtos.');
         }
 
-        this.products = dados.map(produto => ({
+        this.products = dados.map(limparProduto).map(produto => ({
             id: produto.id,
             code: produto.codigo,
             name: produto.nome,
@@ -2746,7 +2767,7 @@ isLojista() {
                 throw new Error(dados.erro || 'Erro ao carregar produtos.');
             }
 
-            this.products = dados.map(produto => ({
+            this.products = dados.map(limparProduto).map(produto => ({
                 id: produto.id,
                 code: produto.codigo,
                 name: produto.nome,
@@ -2841,6 +2862,7 @@ foto: produto.fotos && produto.fotos.length > 0 ? produto.fotos[0].url : null,
     this.items.push({
       id: product.id,
       fotoIndex,
+      fotoId: foto.id,
       imagem: foto.url,
       code: product.code,
       name: product.name,
@@ -3030,7 +3052,7 @@ async function carregarProdutosDoBanco() {
     }
 
     ProductService.setProdutos(
-      dados.map(produto => ({
+      dados.map(limparProduto).map(produto => ({
         id: produto.id,
         code: produto.codigo,
         name: produto.nome,
@@ -3722,19 +3744,7 @@ renderCart() {
                 container.innerHTML = html;
 
                 // Event listeners
-                container.querySelectorAll('[data-qty-dec]').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        const id = parseInt(btn.dataset.qtyDec);
-                        const result = CartService.updateQty(id, -1);
-                        if (result.success) {
-                            this.renderCart();
-                            this.renderProducts();
-                            this.updateCartBadge();
-                        } else {
-                            this.showToast(result.message, 'warning');
-                        }
-                    });
-                });container.querySelectorAll('[data-qty-dec], [data-qty-inc]')
+                container.querySelectorAll('[data-qty-dec], [data-qty-inc]')
     .forEach(btn => {
         btn.addEventListener('click', () => {
             const aumentar = btn.hasAttribute('data-qty-inc');
@@ -3878,50 +3888,6 @@ if (AuthService.firebase) {
 }
 
 
-// Baixa de estoque no banco SQL - sempre executa
-console.log('ITENS ENVIADOS PARA ESTOQUE:', JSON.stringify(items));
-try {
-    const respostaEstoque = await fetch(
-        'https://pingo-de-gente.onrender.com/api/reservas/baixa-estoque',
-        {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                itens: items.map(item => ({
-                    productId: item.id,
-                    tamanho: item.selectedSize || '',
-                    quantidade: item.qty
-                }))
-            })
-        }
-    );
-
-   const textoResposta = await respostaEstoque.text();
-
-console.log('RESPOSTA DA API DE ESTOQUE:', textoResposta);
-
-let dadosEstoque = {};
-
-try {
-    dadosEstoque = JSON.parse(textoResposta);
-} catch (e) {
-    dadosEstoque = { ok: false, erro: textoResposta };
-}
-
-    if (!respostaEstoque.ok || !dadosEstoque.ok) {
-        throw new Error(dadosEstoque.erro || 'Erro ao atualizar estoque.');
-    }
-} catch (erroEstoque) {
-    console.error('Erro ao atualizar estoque:', erroEstoque.message);
-
-    this.showToast(
-        '⚠️ Pedido salvo, mas houve erro ao atualizar o estoque.',
-        'error'
-    );
-}
-
                 // Monta mensagem WhatsApp
                 let message = ` *RESERVA - PINGO DE GENTE*\n\n`;
                 message += ` *Cliente:* ${nome}\n`;
@@ -3952,7 +3918,30 @@ try {
 
 const phone = '5516991119843';
 
-const abrirWhatsAppComPagamento = (formaPagamento) => {
+let enviando = false;
+const abrirWhatsAppComPagamento = async (formaPagamento) => {
+    if (enviando) return;
+    enviando = true;
+    // Aberta já no clique, para o navegador não bloquear o pop-up
+    const janela = window.open('', '_blank');
+    if (janela) janela.opener = null;
+
+    try {
+        const resposta = await fetch('https://pingo-de-gente.onrender.com/api/reservas/baixa-estoque', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+            body: JSON.stringify({
+                itens: items.map(item => ({ fotoId: item.fotoId, quantidade: item.qty }))
+            })
+        });
+        const dados = await resposta.json().catch(() => ({}));
+        if (!resposta.ok || !dados.ok) throw new Error(dados.erro || 'Erro ao reservar. Tente novamente.');
+    } catch (erro) {
+        if (janela) janela.close();
+        this.showToast('⚠️ ' + erro.message, 'error');
+        return;
+    }
+
       let mensagemFinal =
         message +
         '\n\n💳 *Forma de pagamento:* ' +
@@ -3986,11 +3975,12 @@ const abrirWhatsAppComPagamento = (formaPagamento) => {
         '&text=' +
         encodeURIComponent(mensagemFinal);
 
-    window.open(
-        whatsappUrl,
-        '_blank',
-        'noopener,noreferrer'
-    );
+    if (janela) {
+        janela.location.href = whatsappUrl;
+    } else {
+        window.location.href = whatsappUrl;
+        return;
+    }
 
     CartService.clear();
     UI.updateCartBadge();
