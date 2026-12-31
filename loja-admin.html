@@ -360,6 +360,27 @@ button.secondary {
   </div>
 
   <script>
+// Neutraliza caracteres que permitiriam injetar HTML (XSS)
+function limparTexto(v) {
+  return String(v ?? '').replace(/[<>"'`]/g, c => ({ '<': '‹', '>': '›', '"': '”', "'": '’', '`': '’' }[c]));
+}
+function limparUrl(u) {
+  return /^(https:\/\/|data:image\/(png|jpe?g|webp|gif);base64,)[^\s"'<>`]*$/i.test(u || '') ? u : '';
+}
+function limparProduto(p) {
+  return {
+    ...p,
+    nome: limparTexto(p.nome),
+    codigo: limparTexto(p.codigo),
+    categoria: limparTexto(p.categoria),
+    faixa_etaria: limparTexto(p.faixa_etaria),
+    tamanhos: limparTexto(p.tamanhos),
+    emoji: limparTexto(p.emoji),
+    foto_url: limparUrl(p.foto_url),
+    fotos: (p.fotos || []).map(f => ({ ...f, url: limparUrl(f.url), tamanho: limparTexto(f.tamanho) }))
+  };
+}
+
   let produtos = [];
 const API_URL = 'https://pingo-de-gente.onrender.com';
 let fotoProduto = null;
@@ -661,7 +682,7 @@ function renderizarProdutos() {
     return;
   }
 
-  lista.innerHTML = produtos.map(produto => `
+  lista.innerHTML = produtos.map(limparProduto).map(produto => `
     <div class="produto">
      <div style="display:flex; gap:6px; overflow-x:auto; max-width:180px;">
   ${(produto.fotos || []).map(foto => `

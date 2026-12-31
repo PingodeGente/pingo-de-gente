@@ -48,40 +48,32 @@ app.get('/api/produtos', async (req, res) => {
        ORDER BY criado_em DESC`
     );
 
-    const produtos = [];
+    const fotosResult = await pool.query(
+      `SELECT id, product_id, ordem, imagem_base64, estoque, tamanho
+       FROM product_photos
+       WHERE product_id = ANY($1)
+       ORDER BY ordem ASC`,
+      [result.rows.map(p => p.id)]
+    );
 
-    for (const produto of result.rows) {
-      const fotosResult = await pool.query(
-        `SELECT ordem, imagem_base64, estoque, tamanho
-         FROM product_photos
-         WHERE product_id = $1
-         ORDER BY ordem ASC`,
-        [produto.id]
-      );
-
-      const fotos = fotosResult.rows.map(foto => ({
+    const porProduto = new Map();
+    for (const foto of fotosResult.rows) {
+      if (!porProduto.has(foto.product_id)) porProduto.set(foto.product_id, []);
+      porProduto.get(foto.product_id).push({
+        id: foto.id,
         ordem: foto.ordem,
         url: foto.imagem_base64,
         estoque: Number(foto.estoque) || 0,
         tamanho: foto.tamanho || ''
-      }));
-
-      const fotosFinais = fotos.length > 0
-        ? fotos
-        : produto.foto_url
-          ? [{
-              ordem: 0,
-              url: produto.foto_url,
-              estoque: 0,
-              tamanho: ''
-            }]
-          : [];
-
-      produtos.push({
-        ...produto,
-        fotos: fotosFinais
       });
     }
+
+    const produtos = result.rows.map(produto => ({
+      ...produto,
+      fotos: porProduto.get(produto.id) || (produto.foto_url
+        ? [{ ordem: 0, url: produto.foto_url, estoque: 0, tamanho: '' }]
+        : [])
+    }));
 
     res.json(produtos);
   } catch (error) {
@@ -296,6 +288,7 @@ res.status(201).json(result.rows[0]);
 });
 
 app.put('/api/produtos/:id', verificarAdmin, async (req, res) => {
+  let client;
   try {
     const {
       nome,
@@ -324,7 +317,10 @@ app.put('/api/produtos/:id', verificarAdmin, async (req, res) => {
   : [];
     const fotoPrincipal = fotosFinais[0]?.imagem || fotoUrl || null;
 
-   const result = await pool.query(
+   client = await pool.connect();
+   await client.query('BEGIN');
+
+   const result = await client.query(
   `UPDATE products
    SET nome = $1,
        codigo = $2,
@@ -347,18 +343,19 @@ app.put('/api/produtos/:id', verificarAdmin, async (req, res) => {
 );
 
     if (result.rowCount === 0) {
+      await client.query('ROLLBACK');
       return res.status(404).json({
         erro: 'Produto não encontrado.'
       });
     }
 
-    await pool.query(
+    await client.query(
       'DELETE FROM product_photos WHERE product_id = $1',
       [req.params.id]
     );
 
     for (let i = 0; i < fotosFinais.length; i++) {
-  await pool.query(
+  await client.query(
     `INSERT INTO product_photos
       (product_id, imagem_base64, ordem, estoque, tamanho)
      VALUES ($1, $2, $3, $4, $5)`,
@@ -372,7 +369,7 @@ app.put('/api/produtos/:id', verificarAdmin, async (req, res) => {
   );
 }
 
-    const fotosAtualizadas = await pool.query(
+    const fotosAtualizadas = await client.query(
   `SELECT id, imagem_base64 AS url, ordem, estoque, tamanho
    FROM product_photos
    WHERE product_id = $1
@@ -380,11 +377,14 @@ app.put('/api/produtos/:id', verificarAdmin, async (req, res) => {
   [req.params.id]
 );
 
+    await client.query('COMMIT');
+
     res.json({
       ...result.rows[0],
       fotos: fotosAtualizadas.rows
     });
   } catch (error) {
+    if (client) await client.query('ROLLBACK').catch(() => {});
     console.error('Erro ao atualizar produto:', error.message);
 
     if (error.code === '23505') {
@@ -396,6 +396,8 @@ app.put('/api/produtos/:id', verificarAdmin, async (req, res) => {
     res.status(500).json({
       erro: 'Erro ao atualizar produto.'
     });
+  } finally {
+    if (client) client.release();
   }
 });
 
@@ -447,14 +449,32 @@ app.delete('/api/produtos/:id', verificarAdmin, async (req, res) => {
     });
   }
 });
-app.post('/api/reservas/baixa-estoque', async (req, res) => {
+const tentativas = new Map(); // limite simples, em memória
+function limitarReservas(req, res, next) {
+  const agora = Date.now();
+  const recentes = (tentativas.get(req.usuario.sub) || []).filter(t => agora - t < 10 * 60 * 1000);
+  if (recentes.length >= 5) {
+    return res.status(429).json({ ok: false, erro: 'Muitas reservas seguidas. Aguarde alguns minutos.' });
+  }
+  tentativas.set(req.usuario.sub, [...recentes, agora]);
+  next();
+}
+
+function verificarLogin(req, res, next) {
+  const token = (req.headers.authorization || '').replace('Bearer ', '').trim();
+  try {
+    req.usuario = jwt.verify(token, process.env.JWT_SECRET);
+    next();
+  } catch (e) {
+    res.status(401).json({ ok: false, erro: 'Faça login novamente.' });
+  }
+}
+
+app.post('/api/reservas/baixa-estoque', verificarLogin, limitarReservas, async (req, res) => {
     const { itens } = req.body;
 
-    if (!Array.isArray(itens) || itens.length === 0) {
-        return res.status(400).json({
-            ok: false,
-            erro: 'Nenhum item informado.'
-        });
+    if (!Array.isArray(itens) || itens.length === 0 || itens.length > 30) {
+        return res.status(400).json({ ok: false, erro: 'Lista de itens inválida.' });
     }
 
     const client = await pool.connect();
@@ -463,35 +483,29 @@ app.post('/api/reservas/baixa-estoque', async (req, res) => {
         await client.query('BEGIN');
 
         for (const item of itens) {
-            const productId = item.productId;
-            const tamanho = item.tamanho || '';
-            const quantidade = Number(item.quantidade);
+            const fotoId = String(item?.fotoId || '');
+            const quantidade = Number(item?.quantidade);
 
-            if (!productId || typeof productId !== 'string' || !quantidade || quantidade <= 0) {
-                throw new Error('Item inválido na reserva.');
+            if (!fotoId || !Number.isInteger(quantidade) || quantidade < 1 || quantidade > 10) {
+                throw new Error('Item inválido. Atualize a página e tente novamente.');
             }
 
             const resultado = await client.query(
                 `UPDATE product_photos
                  SET estoque = estoque - $1
-                 WHERE product_id = $2
-                   AND tamanho = $3
+                 WHERE id::text = $2
                    AND estoque >= $1
-                 RETURNING id, estoque`,
-                [quantidade, productId, tamanho]
+                 RETURNING id`,
+                [quantidade, fotoId]
             );
 
             if (resultado.rowCount === 0) {
-                throw new Error(
-                    'Estoque insuficiente para o produto ' +
-                    productId +
-                    ' no tamanho ' +
-                    tamanho
-                );
+                throw new Error('Estoque insuficiente. Atualize a página e confira a sacola.');
             }
         }
 
         await client.query('COMMIT');
+        console.log('RESERVA', new Date().toISOString(), req.usuario.sub, JSON.stringify(itens));
 
         res.json({
             ok: true,

@@ -485,7 +485,7 @@ router.patch('/users/:id/dados', async (req, res) => {
     }
 
     const nomeLimpo = nome.trim();
-    const emailLimpo = email.trim();
+    const emailLimpo = email.trim().toLowerCase();
 
     if (!nomeLimpo || nomeLimpo.length > 200) {
       return res.status(400).json({
@@ -547,4 +547,41 @@ router.patch('/users/:id/dados', async (req, res) => {
     });
   }
 });
+// Altera o perfil. Apenas administradores (conferido no banco).
+router.patch('/users/:id/role', async (req, res) => {
+  let payload;
+  try {
+    payload = jwt.verify((req.headers.authorization || '').replace('Bearer ', ''), process.env.JWT_SECRET);
+  } catch (error) {
+    return res.status(401).json({ ok: false, message: 'Token inválido ou expirado.' });
+  }
+
+  try {
+    const admin = await pool.query('SELECT role FROM users WHERE id = $1', [payload.sub]);
+    if (admin.rows[0]?.role !== 'admin') {
+      return res.status(403).json({ ok: false, message: 'Acesso restrito a administradores.' });
+    }
+
+    const { role } = req.body || {};
+    if (!['cliente', 'lojista', 'admin'].includes(role)) {
+      return res.status(400).json({ ok: false, message: 'Perfil inválido.' });
+    }
+    if (String(req.params.id) === String(payload.sub)) {
+      return res.status(400).json({ ok: false, message: 'Você não pode alterar o próprio perfil.' });
+    }
+
+    const result = await pool.query(
+      'UPDATE users SET role = $1 WHERE id = $2 RETURNING id, nome, email, role',
+      [role, req.params.id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ ok: false, message: 'Usuário não encontrado.' });
+    }
+    return res.json({ ok: true, message: 'Perfil atualizado.', user: result.rows[0] });
+  } catch (error) {
+    console.error('Erro ao alterar perfil:', error.message);
+    return res.status(500).json({ ok: false, message: 'Não foi possível alterar o perfil.' });
+  }
+});
+
 module.exports = router;
