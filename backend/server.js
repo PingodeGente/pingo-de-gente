@@ -11,6 +11,7 @@ const port = 3000;
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 app.use('/api/auth', authRoutes);
+app.use('/api/avisos', require('./routes/avisos.routes'));
 
 app.get('/', (req, res) => {
   res.send('Servidor Pingo de Gente está funcionando.');

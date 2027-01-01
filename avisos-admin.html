@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Avisos & Novidades</title>
+<style>
+body{font-family:system-ui,sans-serif;max-width:560px;margin:auto;padding:16px;background:#fff7f9;color:#333}
+input,select,textarea,button{font:inherit;width:100%;box-sizing:border-box;padding:10px;margin:4px 0;border:1px solid #ccc;border-radius:8px}
+button{background:#d6336c;color:#fff;border:0;cursor:pointer}
+.item{background:#fff;border:1px solid #eee;border-radius:10px;padding:12px;margin-top:10px;white-space:pre-wrap}
+.item button{width:auto;margin-right:6px}
+</style>
+</head>
+<body>
+<p><a href="loja-admin.html">← Voltar ao painel</a></p>
+<h1>Avisos & Novidades</h1>
+<select id="tipo"><option value="promo">🏷️ Promoção</option><option value="new-arrival">✨ Novidade</option><option value="info">📍 Informação</option><option value="alert">⚠️ Alerta</option></select>
+<input id="titulo" maxlength="80" placeholder="Título">
+<textarea id="texto" maxlength="500" rows="3" placeholder="Texto do aviso"></textarea>
+<label>Válido até (opcional)<input id="valido_ate" type="date"></label>
+<button id="salvar">Publicar aviso</button>
+<button id="limpar" style="background:#888">Limpar</button>
+<p id="msg"></p>
+<div id="lista"></div>
+<script>
+const API = 'https://pingo-de-gente.onrender.com/api/avisos';
+const $ = id => document.getElementById(id);
+let editando = null, ativoAtual = true;
+
+async function chamar(caminho, method = 'GET', body) {
+  const r = await fetch(API + caminho, {
+    method,
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + localStorage.getItem('token') },
+    body: body && JSON.stringify(body)
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.erro || 'Erro na conexão.');
+  return d;
+}
+
+function limpar() {
+  editando = null; ativoAtual = true;
+  $('titulo').value = $('texto').value = $('valido_ate').value = '';
+  $('salvar').textContent = 'Publicar aviso';
+}
+
+async function acao(fn) {
+  try { await fn(); $('msg').textContent = ''; await listar(); }
+  catch (e) { $('msg').textContent = e.message; }
+}
+
+async function listar() {
+  const avisos = await chamar('/todos');
+  $('lista').replaceChildren(...avisos.map(a => {
+    const div = document.createElement('div');
+    div.className = 'item';
+    div.textContent = `${a.ativo ? '' : '(oculto) '}${a.titulo}\n${a.texto}\n${a.valido_ate ? 'Válido até ' + a.valido_ate.split('-').reverse().join('/') : 'Sem validade'}\n`;
+    const botao = (nome, fn) => {
+      const b = document.createElement('button');
+      b.textContent = nome; b.onclick = fn; div.append(b);
+    };
+    botao('Editar', () => {
+      editando = a.id; ativoAtual = a.ativo;
+      for (const c of ['tipo', 'titulo', 'texto', 'valido_ate']) $(c).value = a[c] || '';
+      $('salvar').textContent = 'Salvar alterações';
+      scrollTo(0, 0);
+    });
+    botao(a.ativo ? 'Ocultar' : 'Mostrar', () => acao(() => chamar('/' + a.id, 'PUT', { ...a, ativo: !a.ativo })));
+    botao('Excluir', () => { if (confirm('Excluir este aviso?')) acao(() => chamar('/' + a.id, 'DELETE')); });
+    return div;
+  }));
+}
+
+$('limpar').onclick = limpar;
+$('salvar').onclick = async () => {
+  $('salvar').disabled = true;
+  await acao(async () => {
+    const corpo = { tipo: $('tipo').value, titulo: $('titulo').value, texto: $('texto').value, valido_ate: $('valido_ate').value, ativo: ativoAtual };
+    await chamar(editando ? '/' + editando : '', editando ? 'PUT' : 'POST', corpo);
+    limpar();
+  });
+  $('salvar').disabled = false;
+};
+acao(async () => {});
+</script>
+</body>
+</html>

@@ -1949,7 +1949,7 @@
                     <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/>
                     <circle cx="12" cy="10" r="3"/>
                 </svg>
-                <span>Arntimento exclusivamente online</span>
+                <span>Ibaté - SP • Rua Visconde de Pelotas, 356 - Centro</span>
             </div>
             <div class="phone">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -2995,12 +2995,30 @@ foto: produto.fotos && produto.fotos.length > 0 ? produto.fotos[0].url : null,
         const NoticeService = {
             notices: [],
 
+            lidos() {
+                try { return JSON.parse(localStorage.getItem('avisosLidos')) || []; }
+                catch (e) { return []; }
+            },
+
             async loadNotices() {
-                const firestoreNotices = await FirestoreService.loadNotices();
-                if (firestoreNotices) {
-                    this.notices = firestoreNotices;
+                try {
+                    const resposta = await fetch('https://pingo-de-gente.onrender.com/api/avisos');
+                    if (!resposta.ok) throw new Error('Falha ao carregar avisos');
+                    const lidos = this.lidos();
+                    const icones = { promo: '🏷️', 'new-arrival': '✨', info: '📍', alert: '⚠️' };
+                    this.notices = (await resposta.json()).map(a => ({
+                        id: a.id,
+                        type: a.tipo,
+                        icon: icones[a.tipo] || '📍',
+                        title: limparTexto(a.titulo),
+                        text: limparTexto(a.texto),
+                        time: a.data,
+                        isNew: !lidos.includes(a.id)
+                    }));
+                } catch (e) {
+                    console.error(e);
                 }
-                return this.notices.filter(n => n.ativo !== false);
+                return this.notices;
             },
 
             getUnreadCount() {
@@ -3009,6 +3027,8 @@ foto: produto.fotos && produto.fotos.length > 0 ? produto.fotos[0].url : null,
 
             markAsRead() {
                 this.notices.forEach(n => n.isNew = false);
+                try { localStorage.setItem('avisosLidos', JSON.stringify(this.notices.map(n => n.id))); }
+                catch (e) {}
             }
         };
 
@@ -3694,7 +3714,7 @@ renderCart() {
     >+</button>
 </div>
                             </div>
-                            <button class="cart-item-remove" data-remove="${item.id}" aria-label="Remover item"><button class="cart-item-remove" data-remove="${item.id}" data-foto-index="${item.fotoIndex ?? 0}" aria-label="Remover item">
+                            <button class="cart-item-remove" data-remove="${item.id}" data-foto-index="${item.fotoIndex ?? 0}" aria-label="Remover item">
                                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                     <polyline points="3 6 5 6 21 6"/>
                                     <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
