@@ -27,6 +27,9 @@ button{background:#d6336c;color:#fff;border:0;cursor:pointer}
 const API = 'https://pingo-de-gente.onrender.com/api/avisos';
 const $ = id => document.getElementById(id);
 let editando = null, ativoAtual = true;
+// Data de hoje no fuso da loja (AAAA-MM-DD)
+const hoje = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+$('valido_ate').min = hoje();
 
 async function chamar(caminho, method = 'GET', body) {
   const r = await fetch(API + caminho, {
@@ -55,7 +58,7 @@ async function listar() {
   $('lista').replaceChildren(...avisos.map(a => {
     const div = document.createElement('div');
     div.className = 'item';
-    div.textContent = `${a.ativo ? '' : '(oculto) '}${a.titulo}\n${a.texto}\n${a.valido_ate ? 'Válido até ' + a.valido_ate.split('-').reverse().join('/') : 'Sem validade'}\n`;
+    div.textContent = `${a.ativo ? '' : '(oculto) '}${a.valido_ate && a.valido_ate < hoje() ? '(vencido) ' : ''}${a.titulo}\n${a.texto}\n${a.valido_ate ? 'Válido até ' + a.valido_ate.split('-').reverse().join('/') : 'Sem validade'}\n`;
     const botao = (nome, fn) => {
       const b = document.createElement('button');
       b.textContent = nome; b.onclick = fn; div.append(b);
@@ -76,6 +79,10 @@ $('limpar').onclick = limpar;
 $('salvar').onclick = async () => {
   $('salvar').disabled = true;
   await acao(async () => {
+    const campo = $('valido_ate');
+    if (campo.validity.badInput || (campo.value && campo.value < hoje())) {
+      throw new Error('Data inválida: escolha hoje ou uma data futura, com o ano completo.');
+    }
     const corpo = { tipo: $('tipo').value, titulo: $('titulo').value, texto: $('texto').value, valido_ate: $('valido_ate').value, ativo: ativoAtual };
     await chamar(editando ? '/' + editando : '', editando ? 'PUT' : 'POST', corpo);
     limpar();
